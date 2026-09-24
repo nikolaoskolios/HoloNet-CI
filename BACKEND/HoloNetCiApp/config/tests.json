@@ -1,0 +1,58 @@
+[
+  {
+    "name": "nightly_update_S_System",
+    "label": "S System Nightly Update"
+  },
+  {
+    "name": "nightly_update_OCAB_System",
+    "label": "OCAB System Nightly Update"
+  },
+  {
+    "name": "OCC-Check-Services-Permissions",
+    "label": "OCC Services Permissions Check"
+  },
+  {
+    "name": "OCC-Check-DSP",
+    "label": "OCC DSP Check"
+  },
+  {
+    "name": "OCC-Check-WBM",
+    "label": "OCC WBM Check"
+  },
+  {
+    "name": "nightly_update_X1R_System",
+    "label": "X1R System Nightly Update"
+  },
+  {
+    "name": "OCCSBR-Check-Services-Permissions",
+    "label": "OCCSBR Services Permissions Check"
+  },
+  {
+    "name": "OCCSBR-Check-DSP",
+    "label": "OCCSBR DSP Check"
+  },
+  {
+    "name": "nightly_update_OCCE_System",
+    "label": "OCCE System Nightly Update"
+  },
+  {
+    "name": "OCCe-Check-Services-Permissions",
+    "label": "OCCe Services Permissions Check"
+  },
+  {
+    "name": "OCCe-Check-DSP",
+    "label": "OCCe DSP Check"
+  },
+  {
+    "name": "Nightly-CI-HUSIM-Tests",
+    "label": "Nightly CI HUSIM Tests"
+  },
+  {
+    "name": "ldap_api_217_contacts_postgres_2.0",
+    "label": "LDAP API 217 Contacts (Postgres)"
+  },
+  {
+    "name": "nightly_update_ODS_System",
+    "label": "ODS System Nightly Update"
+  }
+]
