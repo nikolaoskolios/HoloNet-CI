@@ -2,37 +2,38 @@ import hashlib
 import os
 import secrets
 from datetime import timedelta, datetime, timezone
-from pathlib import Path
-from typing import Annotated, Optional
-from dotenv import load_dotenv
+from typing import Annotated, Optional, Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from starlette import status
 from ..database import SessionLocal
 from ..models import Users
 from ..rate_limit import limiter
-from passlib.context import CryptContext
 from fastapi.security import APIKeyHeader, OAuth2PasswordRequestForm, OAuth2PasswordBearer
 from jose import jwt, JWTError
+import bcrypt
 
 router = APIRouter(
     prefix='/auth',
     tags=['auth']
 )
 
-# Explicit path (rather than relying on cwd) so this loads the same way
-# whether the app is started from BACKEND/ or tests are run from elsewhere.
-load_dotenv(Path(__file__).resolve().parent.parent.parent / '.env')
-
 SECRET_KEY = os.environ['SECRET_KEY']
 ALGORITHM = 'HS256'
 AUTH_RATE_LIMIT = '15/minute'
 
-bcrypt_context = CryptContext(schemes=['bcrypt'], deprecated='auto')
+
 oauth2_bearer = OAuth2PasswordBearer(tokenUrl='auth/token')
 oauth2_bearer_optional = OAuth2PasswordBearer(tokenUrl='auth/token', auto_error=False)
 api_key_header = APIKeyHeader(name='X-API-Key', auto_error=False)
+
+
+def hash_password(password: str) -> str:
+    return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
+
+def verify_password(password: str, hashed: str) -> bool:
+    return bcrypt.checkpw(password.encode(), hashed.encode())
 
 
 class CreateUserRequest(BaseModel):
@@ -40,8 +41,8 @@ class CreateUserRequest(BaseModel):
     email: str
     first_name: str
     last_name: str
-    password: str
-    role: str
+    password: str = Field(min_length=8)
+    role: Literal['viewer', 'tester']
     phone_number: str
 
 
@@ -78,7 +79,7 @@ def authenticate_user(username: str, password: str, db):
     user = db.query(Users).filter(Users.username == username).first()
     if not user:
         return False
-    if not bcrypt_context.verify(password, user.hashed_password):
+    if not verify_password(password, user.hashed_password):
         return False
     return user
 
@@ -111,6 +112,10 @@ async def get_current_user(token: Annotated[str, Depends(oauth2_bearer)]):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
                             detail='Could not validate user.')
 
+async def require_admin(user: Annotated[dict, Depends(get_current_user)]) -> dict:
+    if user is None or user.get('user_role') != 'admin':
+        raise HTTPException(status_code=401, detail='Authentication Failed')
+    return user
 
 async def get_current_user_or_api_key(
         db: db_dependency,
@@ -128,6 +133,12 @@ async def get_current_user_or_api_key(
                         detail='Could not validate credentials.')
 
 
+async def require_submitter(user: Annotated[dict, Depends(get_current_user_or_api_key)]) -> dict:
+    if user is None or user.get('user_role') not in ('tester', 'admin'):
+        raise HTTPException(status_code=401, detail='Authentication Failed')
+    return user
+
+
 @router.post("/", status_code=status.HTTP_201_CREATED)
 async def create_user(db: db_dependency,
                       create_user_request: CreateUserRequest):
@@ -139,8 +150,8 @@ async def create_user(db: db_dependency,
         first_name=create_user_request.first_name,
         last_name=create_user_request.last_name,
         role=create_user_request.role,
-        hashed_password=bcrypt_context.hash(create_user_request.password),
-        is_active=True,
+        hashed_password=hash_password(create_user_request.password),
+        is_active=False,
         phone_number=create_user_request.phone_number
     )
 

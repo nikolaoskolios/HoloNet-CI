@@ -1,30 +1,14 @@
 from datetime import date
 from typing import Annotated, List, Literal, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy.orm import Session
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from starlette import status
-from ..models import TestResults, SUBSYSTEM_TEST_FIELDS, compute_overall_test_rate
 from ..database import SessionLocal
-from ..query_language import parse_query_expression, QuerySyntaxError
+#from ..query_language import parse_query_expression, QuerySyntaxError
 from .auth import get_current_user, get_current_user_or_api_key
-
-# Query-selectable subsystem test column for GET /test-results/?attribute=...
-SubsystemAttribute = Literal[
-    'superlaser_concentration_static_check',
-    'hypermatter_reactor_core_startup_test',
-    'sublight_ion_engines_sanity_check',
-    'superlaser_focal_lenses_coordination_test',
-    'class_3_hyperdrive_coordinate_input_test',
-    'deflector_shield_generator_stress_test',
-    'turbolaser_ion_cannon_power_on_test',
-    'tractor_beam_projectors_response_test',
-    'exhaust_ports_control_test',
-    'kyber_crystal_sample_response_test',
-]
-
-# Always-present columns when filtering the response down to one attribute.
-BASE_FIELDS = ['id', 'test_date', 'build', 'overall_test_rate', 'owner_id']
+from ..test_config import KNOWN_TEST_NAMES
+from sqlalchemy import text
 
 router = APIRouter(
     prefix='/test-results',
@@ -46,23 +30,32 @@ user_dependency = Annotated[dict, Depends(get_current_user)]
 # upload results with a long-lived API key instead of a 20-minute session token.
 user_or_api_key_dependency = Annotated[dict, Depends(get_current_user_or_api_key)]
 
-class TestResultRequest(BaseModel):
-    __test__ = False  # not a pytest test class, despite the name
+class TestScoreEntry(BaseModel):
+    total: int = Field(ge=0)
+    failed: int = Field(ge=0)
+    errors: int = Field(ge=0)
+    skipped: int = Field(ge=0)
 
-    test_date: date
+    @model_validator(mode='after')
+    def check_counts(self):
+        if self.failed + self.errors + self.skipped > self.total:
+            raise ValueError('failed + errors + skipped cannot exceed total')
+        return self
+
+class SubmitTestResultsRequest(BaseModel):
     build: str = Field(min_length=3)
-    # overall_test_rate is not accepted here - it's computed server-side as
-    # the average of the subsystem tests below (see compute_overall_test_rate).
-    superlaser_concentration_static_check: Optional[float] = Field(default=None, ge=0, le=100)
-    hypermatter_reactor_core_startup_test: Optional[float] = Field(default=None, ge=0, le=100)
-    sublight_ion_engines_sanity_check: Optional[float] = Field(default=None, ge=0, le=100)
-    superlaser_focal_lenses_coordination_test: Optional[float] = Field(default=None, ge=0, le=100)
-    class_3_hyperdrive_coordinate_input_test: Optional[float] = Field(default=None, ge=0, le=100)
-    deflector_shield_generator_stress_test: Optional[float] = Field(default=None, ge=0, le=100)
-    turbolaser_ion_cannon_power_on_test: Optional[float] = Field(default=None, ge=0, le=100)
-    tractor_beam_projectors_response_test: Optional[float] = Field(default=None, ge=0, le=100)
-    exhaust_ports_control_test: Optional[float] = Field(default=None, ge=0, le=100)
-    kyber_crystal_sample_response_test: Optional[float] = Field(default=None, ge=0, le=100)
+    test_date: date
+    build_type: Optional[str] = None
+    build_metadata: Optional[dict] = None
+    test_scores: dict[str, TestScoreEntry]
+
+    @field_validator('test_scores')
+    @classmethod
+    def check_test_names(cls, v):
+        unknown = set(v) - KNOWN_TEST_NAMES
+        if unknown:
+            raise ValueError(f'Unknown test name(s): {sorted(unknown)}')
+        return v
 
 
 class TestResultResponse(BaseModel):
@@ -71,17 +64,10 @@ class TestResultResponse(BaseModel):
     id: int
     test_date: date
     build: str
+    build_type: Optional[str]
+    build_metadata: Optional[dict]
     overall_test_rate: Optional[float]
-    superlaser_concentration_static_check: Optional[float]
-    hypermatter_reactor_core_startup_test: Optional[float]
-    sublight_ion_engines_sanity_check: Optional[float]
-    superlaser_focal_lenses_coordination_test: Optional[float]
-    class_3_hyperdrive_coordinate_input_test: Optional[float]
-    deflector_shield_generator_stress_test: Optional[float]
-    turbolaser_ion_cannon_power_on_test: Optional[float]
-    tractor_beam_projectors_response_test: Optional[float]
-    exhaust_ports_control_test: Optional[float]
-    kyber_crystal_sample_response_test: Optional[float]
+    test_scores: Optional[dict[str, TestScoreEntry]]
     owner_id: int
 
     model_config = {'from_attributes': True}
@@ -97,8 +83,8 @@ class PaginatedTestResults(BaseModel):
 @router.get("/", status_code=status.HTTP_200_OK)
 async def read_all(user: user_dependency, db: db_dependency,
                    skip: int = Query(default=0, ge=0),
-                   limit: int = Query(default=20, ge=1, le=100),
-                   attribute: Optional[SubsystemAttribute] = Query(default=None)):
+                   limit: int = Query(default=20, ge=1, le=100)
+                   (default=None)):
     if user is None:
         raise HTTPException(status_code=401, detail='Authentication Failed')
 
@@ -106,16 +92,10 @@ async def read_all(user: user_dependency, db: db_dependency,
     total = base_query.count()
     records = base_query.order_by(TestResults.id.desc()).offset(skip).limit(limit).all()
 
-    if attribute is None:
-        items = [TestResultResponse.model_validate(record).model_dump() for record in records]
-    else:
-        fields = BASE_FIELDS + [attribute]
-        items = [{field: getattr(record, field) for field in fields} for record in records]
-
     return {'items': items, 'total': total, 'skip': skip, 'limit': limit}
 
 
-@router.get("/query", status_code=status.HTTP_200_OK, response_model=PaginatedTestResults)
+""" @router.get("/query", status_code=status.HTTP_200_OK, response_model=PaginatedTestResults)
 async def query_test_results(user: user_dependency, db: db_dependency,
                              q: str = Query(
                                  ...,
@@ -139,7 +119,7 @@ async def query_test_results(user: user_dependency, db: db_dependency,
     records = base_query.order_by(TestResults.id.desc()).offset(skip).limit(limit).all()
     items = [TestResultResponse.model_validate(record).model_dump() for record in records]
 
-    return {'items': items, 'total': total, 'skip': skip, 'limit': limit}
+    return {'items': items, 'total': total, 'skip': skip, 'limit': limit} """
 
 
 @router.get("/{test_result_id}", status_code=status.HTTP_200_OK, response_model=TestResultResponse)
@@ -154,14 +134,25 @@ async def read_test_result(user: user_dependency, db: db_dependency, test_result
 
 
 @router.post("/", status_code=status.HTTP_201_CREATED)
-async def create_test_result(user: user_or_api_key_dependency, db: db_dependency,
-                             test_result_request: TestResultRequest):
-    if user is None:
-        raise HTTPException(status_code=401, detail='Authentication Failed')
+async def submit_test_results(submitter: submitter_dependency, db: db_dependency,
+                              request: SubmitTestResultsRequest):
+    test_scores = {name: e.model_dump() for name, e in request.test_scores.items()}
 
-    data = test_result_request.model_dump()
-    overall_test_rate = compute_overall_test_rate(data[field] for field in SUBSYSTEM_TEST_FIELDS)
-    test_result_model = TestResults(**data, overall_test_rate=overall_test_rate, owner_id=user.get('id'))
-
-    db.add(test_result_model)
+    stmt = pg_insert(TestResults).values(
+        build=request.build, test_date=request.test_date,
+        build_type=request.build_type,
+        build_metadata=request.build_metadata or {},
+        test_scores=test_scores,
+        owner_id=submitter.get('id'),
+    )
+    empty = text("'{}'::jsonb")
+    stmt = stmt.on_conflict_do_update(
+        index_elements=['build'],
+        set_={
+            'test_scores': func.coalesce(TestResults.test_scores, empty).op('||')(stmt.excluded.test_scores),
+            'build_metadata': func.coalesce(TestResults.build_metadata, empty).op('||')(stmt.excluded.build_metadata),
+            'build_type': func.coalesce(stmt.excluded.build_type, TestResults.build_type),
+        },
+    )
+    db.execute(stmt)
     db.commit()
