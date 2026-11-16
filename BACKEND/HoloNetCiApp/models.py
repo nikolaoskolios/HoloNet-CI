@@ -1,10 +1,19 @@
 from .database import Base
-from sqlalchemy import Column, Integer, String, Boolean, Float, Date, ForeignKey
+from .enums import Role
+from sqlalchemy import CheckConstraint, Column, Integer, String, Boolean, Float, Date, ForeignKey
 from sqlalchemy.dialects.postgresql import JSONB
 
 
 class Users(Base):
     __tablename__ = 'users'
+    # Usernames and emails are always stored lowercase, so the plain UNIQUE
+    # constraints are effectively case-insensitive. Enforced here so no write
+    # path (API, seed script, manual SQL) can bypass it.
+    __table_args__ = (
+        CheckConstraint('username = lower(username)', name='username_lowercase'),
+        CheckConstraint('email = lower(email)', name='email_lowercase'),
+        CheckConstraint('role IN (' + ', '.join(f"'{r.value}'" for r in Role) + ')', name='role_valid'),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     email = Column(String, unique=True)
@@ -24,8 +33,15 @@ class TestResults(Base):
     id = Column(Integer, primary_key=True, index=True)
     test_date = Column(Date)
     build = Column(String, unique=True)
-    owner_id = Column(Integer, ForeignKey("users.id"))
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"))
     overall_test_rate = Column(Float, nullable=True)
     build_type = Column(String, nullable=True)
     build_metadata = Column(JSONB, nullable=True)
     test_scores = Column(JSONB, nullable=True)
+
+
+class AppSettings(Base):
+    __tablename__ = 'app_settings'
+
+    id = Column(Integer, primary_key=True)
+    self_signup_enabled = Column(Boolean, default=True, nullable=False)

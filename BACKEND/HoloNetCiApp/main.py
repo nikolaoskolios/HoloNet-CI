@@ -3,12 +3,11 @@ from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
-from .models import Base
-from .database import engine
+from .exceptions import DomainError
 from .rate_limit import limiter
 from .routers import auth, test_results, admin, users
 
@@ -21,6 +20,11 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(SlowAPIMiddleware)
 
+
+@app.exception_handler(DomainError)
+async def domain_error_handler(request, exc: DomainError):
+    return JSONResponse(status_code=exc.status_code, content={'detail': exc.detail})
+
 # Configurable per-environment (see .env) rather than hardcoded, so a real
 # deployment just sets its actual frontend domain(s) without a code change.
 cors_origins = [origin.strip() for origin in os.environ['CORS_ORIGINS'].split(',')]
@@ -31,15 +35,6 @@ app.add_middleware(
     allow_methods=['*'],
     allow_headers=['*'],
 )
-
-Base.metadata.create_all(bind=engine)
-
-# Static, downloadable assets i.e the API client toolkit zip) - not
-# per-request generated content. This is a plain file mount, no
-# dedicated endpoint needed.
-DOWNLOADS_DIR = Path(__file__).resolve().parent.parent / 'downloads'
-app.mount('/downloads', StaticFiles(directory=DOWNLOADS_DIR), name='downloads')
-
 
 @app.get("/healthy")
 def health_check():

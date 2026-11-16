@@ -9,9 +9,9 @@ venv/
 # Live API credential - grants write access to the backend, never commit
 api_token.json
 
-# BACKEND/.env
-# BACKEND/.env is commented out on purpose: This is a CF9 project / 
-# course assignment and the teachers / colleagues should be able to clone and run it with zero setup. In real deployment line 12 will be commented out. 
+# Real secrets (DB password, SECRET_KEY, SMTP) - never commit; copy .env.example
+.env
+!.env.example
 
 # --- Node (FRONTEND) - redundant with FRONTEND/.gitignore, kept here too ---
 node_modules/
