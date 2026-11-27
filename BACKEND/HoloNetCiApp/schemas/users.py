@@ -1,8 +1,9 @@
+from datetime import datetime
 from typing import Literal, Optional
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, computed_field, field_validator
 
-from ..enums import Role
+from ..enums import Role, UserStatus
 from ..security import normalize_identity
 
 
@@ -26,6 +27,14 @@ class AdminCreateUserRequest(NewUserBase):
     role: Role
 
 
+class ChangeRoleRequest(BaseModel):
+    role: Role
+
+
+class AdminResetPasswordRequest(BaseModel):
+    new_password: str = Field(min_length=8)
+
+
 class ChangePasswordRequest(BaseModel):
     password: str
     new_password: str = Field(min_length=8)
@@ -46,5 +55,13 @@ class UserResponse(BaseModel):
     is_active: bool
     role: str
     phone_number: Optional[str]
+    deactivated_at: Optional[datetime]
+
+    @computed_field
+    @property
+    def status(self) -> UserStatus:
+        if self.is_active:
+            return UserStatus.ACTIVE
+        return UserStatus.DEACTIVATED if self.deactivated_at is not None else UserStatus.PENDING
 
     model_config = {'from_attributes': True}

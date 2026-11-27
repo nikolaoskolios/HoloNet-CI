@@ -15,6 +15,14 @@ def notify_admins_of_signup(background_tasks: BackgroundTasks, admins: Iterable[
             f'registered as {new_user.role} and is waiting for approval.')
 
 
+def notify_password_reset(background_tasks: BackgroundTasks, user: Users) -> None:
+    # Never include the password itself; the admin hands it over out of band.
+    background_tasks.add_task(
+        send_email, user.email, 'HoloNet-CI: your password was reset',
+        f'Hi {user.first_name}, an administrator reset the password of your account '
+        f'({user.username}). If you did not expect this, contact your administrator.')
+
+
 def notify_user_approved(background_tasks: BackgroundTasks, user: Users) -> None:
     background_tasks.add_task(
         send_email, user.email, 'HoloNet-CI: your account has been approved',

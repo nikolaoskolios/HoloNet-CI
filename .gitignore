@@ -11,6 +11,8 @@ api_token.json
 
 # Real secrets (DB password, SECRET_KEY, SMTP) - never commit; copy .env.example
 .env
+.env.*
+*.env
 !.env.example
 
 # --- Node (FRONTEND) - redundant with FRONTEND/.gitignore, kept here too ---

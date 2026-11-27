@@ -5,9 +5,11 @@ from starlette import status
 
 from .. import notifications
 from ..dependencies import admin_dependency, db_dependency
+from ..enums import UserStatus
 from ..schemas.settings import SignupSettings
 from ..schemas.test_results import AdminUpdateTestResultRequest, TestResultResponse
-from ..schemas.users import AdminCreateUserRequest, UserResponse
+from ..schemas.users import (AdminCreateUserRequest, AdminResetPasswordRequest, ChangeRoleRequest,
+                             UserResponse)
 from ..services import settings as settings_service
 from ..services import test_results as result_service
 from ..services import users as user_service
@@ -40,8 +42,9 @@ async def delete_test_result(admin: admin_dependency, db: db_dependency, test_re
 # --- users ------------------------------------------------------------------
 
 @router.get("/user", status_code=status.HTTP_200_OK, response_model=List[UserResponse])
-async def read_all_users(admin: admin_dependency, db: db_dependency, is_active: Optional[bool] = None):
-    return user_service.list_users(db, is_active)
+async def read_all_users(admin: admin_dependency, db: db_dependency,
+                         is_active: Optional[bool] = None, status: Optional[UserStatus] = None):
+    return user_service.list_users(db, is_active, status)
 
 
 @router.post("/user", status_code=status.HTTP_201_CREATED)
@@ -59,6 +62,29 @@ async def approve_user(admin: admin_dependency, db: db_dependency,
                        background_tasks: BackgroundTasks, user_id: int = Path(gt=0)):
     user = user_service.approve_user(db, user_id)
     notifications.notify_user_approved(background_tasks, user)
+
+
+@router.patch("/user/{user_id}/role", status_code=status.HTTP_200_OK, response_model=UserResponse)
+async def change_user_role(admin: admin_dependency, db: db_dependency, request: ChangeRoleRequest,
+                           user_id: int = Path(gt=0)):
+    return user_service.change_role(db, user_id, request.role, acting_user_id=admin['id'])
+
+
+@router.patch("/user/{user_id}/deactivate", status_code=status.HTTP_200_OK, response_model=UserResponse)
+async def deactivate_user(admin: admin_dependency, db: db_dependency, user_id: int = Path(gt=0)):
+    return user_service.deactivate_user(db, user_id, acting_user_id=admin['id'])
+
+
+@router.patch("/user/{user_id}/reactivate", status_code=status.HTTP_200_OK, response_model=UserResponse)
+async def reactivate_user(admin: admin_dependency, db: db_dependency, user_id: int = Path(gt=0)):
+    return user_service.reactivate_user(db, user_id)
+
+
+@router.put("/user/{user_id}/password", status_code=status.HTTP_204_NO_CONTENT)
+async def reset_user_password(admin: admin_dependency, db: db_dependency, background_tasks: BackgroundTasks,
+                              request: AdminResetPasswordRequest, user_id: int = Path(gt=0)):
+    user = user_service.reset_password(db, user_id, request.new_password)
+    notifications.notify_password_reset(background_tasks, user)
 
 
 # --- settings ---------------------------------------------------------------

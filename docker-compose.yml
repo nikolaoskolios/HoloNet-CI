@@ -1,0 +1,72 @@
+# HoloNet-CI: backend + PostgreSQL (the frontend joins here once it exists).
+#
+#   cp .env.example .env        # then fill in POSTGRES_PASSWORD and SECRET_KEY
+#   docker compose up --build   # builds locally on first run; no registry involved
+#
+# Create the first admin (prompts for the password):
+#   docker compose run --rm backend python -m HoloNetCiApp.seed_admin --username admin --email you@example.com
+#
+# API docs: http://localhost:8000/docs
+# Data lives in the named volume "holonet-pgdata". It survives `docker compose down`;
+# `docker compose down -v` deletes it.
+name: holonet-ci
+
+x-backend-environment: &backend-environment
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-holonet}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-holonet_ci}
+  SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
+  CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://localhost:4173}
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_USERNAME: ${SMTP_USERNAME:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  SMTP_FROM: ${SMTP_FROM:-holonet-ci@localhost}
+
+services:
+  db:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-holonet}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-holonet_ci}
+    volumes:
+      - holonet-pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    # Deliberately not published to the host. To connect with a client, add:
+    #   ports: ["127.0.0.1:5433:5432"]
+
+  # One-shot: applies the Alembic migrations, then exits. The backend only starts
+  # once this has succeeded, so a schema change is an explicit, visible step.
+  migrate:
+    build: ./BACKEND
+    image: holonet-ci-backend
+    command: ["alembic", "upgrade", "head"]
+    environment: *backend-environment
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  backend:
+    # Same image as `migrate`, which owns the build: two services building one
+    # tag in parallel collide on the image export. backend depends on migrate,
+    # so the image always exists by the time this starts.
+    image: holonet-ci-backend
+    pull_policy: never
+    restart: unless-stopped
+    environment: *backend-environment
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "${BACKEND_BIND:-127.0.0.1}:${BACKEND_PORT:-8000}:8000"
+
+volumes:
+  holonet-pgdata:

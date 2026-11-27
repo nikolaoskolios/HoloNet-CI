@@ -1,6 +1,6 @@
 from .database import Base
-from .enums import Role
-from sqlalchemy import CheckConstraint, Column, Integer, String, Boolean, Float, Date, ForeignKey
+from .enums import Role, UserStatus
+from sqlalchemy import CheckConstraint, Column, DateTime, Integer, String, Boolean, Float, Date, ForeignKey
 from sqlalchemy.dialects.postgresql import JSONB
 
 
@@ -12,6 +12,7 @@ class Users(Base):
     __table_args__ = (
         CheckConstraint('username = lower(username)', name='username_lowercase'),
         CheckConstraint('email = lower(email)', name='email_lowercase'),
+        CheckConstraint('NOT (is_active AND deactivated_at IS NOT NULL)', name='deactivated_implies_inactive'),
         CheckConstraint('role IN (' + ', '.join(f"'{r.value}'" for r in Role) + ')', name='role_valid'),
     )
 
@@ -25,6 +26,13 @@ class Users(Base):
     role = Column(String)
     phone_number = Column(String)
     api_key_hash = Column(String, unique=True, nullable=True)
+    deactivated_at = Column(DateTime(timezone=True), nullable=True)
+
+    @property
+    def status(self) -> UserStatus:
+        if self.is_active:
+            return UserStatus.ACTIVE
+        return UserStatus.DEACTIVATED if self.deactivated_at is not None else UserStatus.PENDING
 
 class TestResults(Base):
     __tablename__ = 'test_results'
